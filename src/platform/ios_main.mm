@@ -26,7 +26,9 @@
 #include "render/ui.h"
 namespace Bk = mytm::Bk;
 
-static GLuint g_fbo = 0, g_colorRb = 0, g_depthRb = 0;
+static GLuint g_fbo = 0, g_colorRb = 0, g_depthRb = 0, g_colorTex = 0;
+static std::vector<uint8_t> g_readBuf;
+static std::vector<uint8_t> g_flipBuf;
 static Renderer g_r;
 static MobileGame g_game;
 static CFTimeInterval g_lastT = 0.0;
@@ -280,7 +282,8 @@ static int g_glW = 0, g_glH = 0;
 @interface MyTMEAGLView : UIView
 @end
 @implementation MyTMEAGLView
-+ (Class)layerClass { return [CAEAGLLayer class]; }
+// iOS 26 上 CAEAGLLayer/presentRenderbuffer 会卡死主线程且画面黑屏：
+// 改为离屏 FBO 渲染 + glReadPixels 读回 + layer.contents 显示（普通 CALayer）。
 @end
 
 @interface MyTMViewController : UIViewController
@@ -415,36 +418,32 @@ static int g_glW = 0, g_glH = 0;
     }
 }
 
-// 创建 / 重建 EAGL 颜色与深度缓冲（必须视图已在窗口里；drawable 尺寸为 0 时自动重试）
+// 创建 / 重建离屏 FBO（颜色=RGB8 纹理，深度=renderbuffer）。不依赖 CAEAGLLayer。
 - (BOOL)setupBuffers {
     if (!self.ctx) {
         g_bootMsg = "EAGLContext 初始化失败（设备不支持 OpenGL ES 3）";
         return NO;
     }
-    if (!self.view.window) return NO;
+    CGFloat scale = [self nativeScale];
+    if (self.view.contentScaleFactor != scale) self.view.contentScaleFactor = scale;
+    CGSize bs = self.view.bounds.size;
+    int w = (int)lround(bs.width * scale);
+    int h = (int)lround(bs.height * scale);
+    if (w <= 0 || h <= 0) return NO;
+
     [EAGLContext setCurrentContext:self.ctx];
     if (g_fbo) { glDeleteFramebuffers(1, &g_fbo); g_fbo = 0; }
     if (g_colorRb) { glDeleteRenderbuffers(1, &g_colorRb); g_colorRb = 0; }
     if (g_depthRb) { glDeleteRenderbuffers(1, &g_depthRb); g_depthRb = 0; }
+    if (g_colorTex) { glDeleteTextures(1, &g_colorTex); g_colorTex = 0; }
 
-    CAEAGLLayer* layer = (CAEAGLLayer*)self.view.layer;
-    layer.drawableProperties = @{kEAGLDrawablePropertyRetainedBacking: @YES,
-                                 kEAGLDrawablePropertyColorFormat: kEAGLColorFormatRGBA8};
-    layer.opaque = YES;
-    CGFloat scale = [self nativeScale];
-    if (self.view.contentScaleFactor != scale) self.view.contentScaleFactor = scale;
-    layer.contentsScale = scale;
-
-    glGenRenderbuffers(1, &g_colorRb);
-    glBindRenderbuffer(GL_RENDERBUFFER, g_colorRb);
-    BOOL allocOk = [self.ctx renderbufferStorage:GL_RENDERBUFFER fromDrawable:layer];
-    GLint w = 0, h = 0;
-    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &w);
-    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &h);
-    if (!allocOk || w <= 0 || h <= 0) {
-        g_bootMsg = "等待可绘制图层…";
-        return NO;
-    }
+    glGenTextures(1, &g_colorTex);
+    glBindTexture(GL_TEXTURE_2D, g_colorTex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 
     glGenRenderbuffers(1, &g_depthRb);
     glBindRenderbuffer(GL_RENDERBUFFER, g_depthRb);
@@ -452,26 +451,52 @@ static int g_glW = 0, g_glH = 0;
 
     glGenFramebuffers(1, &g_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_colorRb);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_colorTex, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_depthRb);
     GLenum fbs = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (fbs != GL_FRAMEBUFFER_COMPLETE) {
         g_bootMsg = [NSString stringWithFormat:@"帧缓冲不完整 (0x%x)", (unsigned)fbs].UTF8String;
+        iosLog("FBO incomplete 0x%x", (unsigned)fbs);
         return NO;
     }
 
-    iosLog("setupBuffers drawable %dx%d", (int)w, (int)h);
-    g_glW = (int)w;
-    g_glH = (int)h;
+    iosLog("setupBuffers fbo %dx%d", w, h);
+    g_glW = w;
+    g_glH = h;
+    g_readBuf.assign((size_t)w * h * 4, 0);
+    g_flipBuf.assign((size_t)w * h * 4, 0);
+    self.view.layer.contentsScale = scale;
+    self.view.layer.opaque = YES;
+    self.view.layer.contentsGravity = kCAGravityResize;
+
     if (!g_inited) {
-        bootstrap((int)w, (int)h);
+        bootstrap(w, h);
         g_initT = CACurrentMediaTime();
         g_lastRenderT = g_initT - 1.0;
     } else {
-        g_game.resize((int)w, (int)h);
+        g_game.resize(w, h);
     }
     [self applySafeArea];
     return g_inited;
+}
+
+// 把翻转后的 RGBA 像素包装成 CGImage 显示到 CALayer（不经过 CAEAGLLayer）
+- (void)showPixels {
+    int w = g_glW, h = g_glH;
+    size_t rowBytes = (size_t)w * 4;
+    if (w <= 0 || h <= 0 || g_flipBuf.size() != rowBytes * (size_t)h) return;
+    NSData* data = [NSData dataWithBytes:g_flipBuf.data() length:g_flipBuf.size()];
+    CGDataProviderRef prov = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, rowBytes, cs,
+                                   kCGBitmapByteOrderDefault | kCGImageAlphaNoneSkipLast,
+                                   prov, nullptr, false, kCGRenderingIntentDefault);
+    if (img) {
+        self.view.layer.contents = (__bridge id)img;
+        CFRelease(img);
+    }
+    CGColorSpaceRelease(cs);
+    CGDataProviderRelease(prov);
 }
 
 - (void)loadView {
@@ -625,12 +650,23 @@ static int g_glW = 0, g_glH = 0;
     g_game.render();
     g_tickStage = 2;
     iosLog("tick %d afterRender", g_tickCalls);
-    glBindRenderbuffer(GL_RENDERBUFFER, g_colorRb);
-    g_presentFail = ![self.ctx presentRenderbuffer:GL_RENDERBUFFER];
+    glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, g_glW, g_glH, GL_RGBA, GL_UNSIGNED_BYTE, g_readBuf.data());
     g_glErr = (int)glGetError();
     g_tickStage = 3;
+    // 上下翻转（GL 原点在左下，CGImage 原点在左上）
+    {
+        size_t rowBytes = (size_t)g_glW * 4;
+        for (int y = 0; y < g_glH; ++y)
+            std::memcpy(&g_flipBuf[(size_t)y * rowBytes],
+                        &g_readBuf[(size_t)(g_glH - 1 - y) * rowBytes], rowBytes);
+        [self showPixels];
+    }
+    g_presentFail = NO;
+    g_tickStage = 4;
     ++g_frameCount;
-    iosLog("tick %d afterPresent fail=%d glErr=0x%x", g_tickCalls, (int)g_presentFail, (unsigned)g_glErr);
+    iosLog("tick %d afterShow glErr=0x%x", g_tickCalls, (unsigned)g_glErr);
     if (g_frameCount < 60 && (g_frameCount % 10) == 1) [self updateDebugLabel];
 }
 
