@@ -427,21 +427,17 @@ static int g_glW = 0, g_glH = 0;
 
 - (void)updateDebugLabel {
     if (!self.bootLabel) return;
-    if (g_inited && g_frameCount > 30) { self.bootLabel.hidden = YES; return; }
+    // 只在真的启动失败时显示提示；正常运行/渲染中一律不显示
+    if (g_inited) { self.bootLabel.hidden = YES; return; }
     NSString* txt;
     if (self.ctx == nil) {
         txt = @"MyTM 启动失败：EAGLContext 创建失败（OpenGL ES 3 不可用）";
-    } else if (!g_inited) {
-        txt = [NSString stringWithFormat:@"MyTM 启动中：%@\n视图 %.0fx%.0f 倍率 %.1f 窗口 %@",
-               [NSString stringWithUTF8String:g_bootMsg.c_str()],
-               self.view.bounds.size.width, self.view.bounds.size.height,
-               self.view.contentScaleFactor, self.view.window ? @"已挂载" : @"未挂载"];
     } else {
-        txt = [NSString stringWithFormat:@"MyTM 运行中：%dx%d 已绘制 %d 帧%@",
-               g_glW, g_glH, g_frameCount,
-               g_presentFail ? @"（present 返回 NO）" : @""];
+        txt = [NSString stringWithFormat:@"MyTM 启动失败：%@",
+               [NSString stringWithUTF8String:g_bootMsg.c_str()]];
     }
     self.bootLabel.text = txt;
+    self.bootLabel.hidden = NO;
 }
 
 - (void)viewDidLoad {
@@ -456,7 +452,7 @@ static int g_glW = 0, g_glH = 0;
     self.bootLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.65];
     self.bootLabel.font = [UIFont monospacedSystemFontOfSize:20 weight:UIFontWeightMedium];
     self.bootLabel.userInteractionEnabled = NO;
-    self.bootLabel.hidden = NO;
+    self.bootLabel.hidden = YES;
     [self.view addSubview:self.bootLabel];
     [self updateDebugLabel];
     [self startRenderLoop];
