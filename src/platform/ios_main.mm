@@ -2,7 +2,7 @@
 // 玩法与界面全部在跨平台核心 MobileGame（src/platform/mobile_game.*）中，与桌面端保持一致。
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
-#import <OpenGLES/ES3/gl3.h>
+#include "render/gl_common.h"   // MYTM_GLES：工程内置 GLES3 头（兼容 iOS 26 SDK）
 #import <AudioToolbox/AudioToolbox.h>
 #import <AuthenticationServices/AuthenticationServices.h>
 #include <algorithm>
