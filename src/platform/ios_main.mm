@@ -30,6 +30,7 @@ static MobileGame g_game;
 static CFTimeInterval g_lastT = 0.0;
 static bool g_inited = false;
 static bool g_presentFail = false;
+static CFTimeInterval g_lastRenderT = 0.0;
 static int g_frameCount = 0;
 
 // ---------- AudioQueue 音频输出（统一重采样到 22050 Hz，4 缓冲轮转） ----------
@@ -261,6 +262,7 @@ static int g_glW = 0, g_glH = 0;
 @property (nonatomic, strong) CADisplayLink* link;
 @property (nonatomic, strong) EAGLContext* ctx;
 @property (nonatomic, strong) UILabel* bootLabel;
+@property (nonatomic, strong) NSTimer* fallbackTimer;
 @end
 
 @implementation MyTMViewController
@@ -307,10 +309,51 @@ static int g_glW = 0, g_glH = 0;
     };
 }
 
+// iOS 26 下 UIScreen.mainScreen 不可靠，倍率从视图所在窗口的屏幕取；兜底 2.0（iPad 视网膜）
+- (CGFloat)nativeScale {
+    CGFloat s = 0;
+    UIWindow* win = self.view.window;
+    if (@available(iOS 13.0, *)) {
+        UIWindowScene* ws = win.windowScene;
+        if (ws && ws.screen) s = ws.screen.scale;
+    }
+    if (s <= 0) {
+        UIScreen* scr = [UIScreen mainScreen];
+        if (scr) s = scr.scale;
+    }
+    if (s <= 0) s = 2.0;
+    return s;
+}
+
+- (void)startRenderLoop {
+    if (!self.link) {
+        g_lastT = CACurrentMediaTime();
+        g_lastRenderT = g_lastT;
+        self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+        [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+    if (!self.fallbackTimer) {
+        // 兜底：若 CADisplayLink 在 iPadOS 26 的 UIScene 里不回调，用 NSTimer 驱动渲染
+        self.fallbackTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0
+                                                     target:self
+                                                   selector:@selector(fallbackTick)
+                                                   userInfo:nil
+                                                    repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.fallbackTimer forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)fallbackTick {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - g_lastRenderT > 0.05) {
+        [self tick];
+    }
+}
+
 - (void)applySafeArea {
     if (@available(iOS 11.0, *)) {
         UIEdgeInsets e = self.view.safeAreaInsets;
-        CGFloat sc = self.view.contentScaleFactor;
+        CGFloat sc = [self nativeScale];
         g_game.setSafeArea((int)lround(e.left * sc), (int)lround(e.top * sc),
                            (int)lround(e.right * sc), (int)lround(e.bottom * sc));
     }
@@ -332,7 +375,8 @@ static int g_glW = 0, g_glH = 0;
     layer.drawableProperties = @{kEAGLDrawablePropertyRetainedBacking: @YES,
                                  kEAGLDrawablePropertyColorFormat: kEAGLColorFormatRGBA8};
     layer.opaque = YES;
-    CGFloat scale = self.view.contentScaleFactor > 0 ? self.view.contentScaleFactor : 2.0;
+    CGFloat scale = [self nativeScale];
+    if (self.view.contentScaleFactor != scale) self.view.contentScaleFactor = scale;
     layer.contentsScale = scale;
 
     glGenRenderbuffers(1, &g_colorRb);
@@ -415,6 +459,7 @@ static int g_glW = 0, g_glH = 0;
     self.bootLabel.hidden = NO;
     [self.view addSubview:self.bootLabel];
     [self updateDebugLabel];
+    [self startRenderLoop];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(onResignActive)
@@ -425,16 +470,12 @@ static int g_glW = 0, g_glH = 0;
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self tryStartRendering];
-    if (!self.link) {
-        g_lastT = CACurrentMediaTime();
-        self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-        [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-    }
+    [self startRenderLoop];
 }
 
 - (void)tryStartRendering {
     if (!self.ctx) { [self updateDebugLabel]; return; }
-    CGFloat sc = self.view.contentScaleFactor > 0 ? self.view.contentScaleFactor : 2.0;
+    CGFloat sc = [self nativeScale];
     int wantW = (int)lround(self.view.bounds.size.width * sc);
     int wantH = (int)lround(self.view.bounds.size.height * sc);
     BOOL ok = NO;
@@ -461,7 +502,7 @@ static int g_glW = 0, g_glH = 0;
         self.bootLabel.frame = CGRectMake(20, 20, bs.width - 40, 90);
     }
     if (!self.ctx) return;
-    CGFloat sc = self.view.contentScaleFactor > 0 ? self.view.contentScaleFactor : 2.0;
+    CGFloat sc = [self nativeScale];
     int wantW = (int)lround(bs.width * sc);
     int wantH = (int)lround(bs.height * sc);
     if (wantW <= 0 || wantH <= 0 || !self.view.window) return;
@@ -489,6 +530,7 @@ static int g_glW = 0, g_glH = 0;
     g_lastT = now;
     if (dt > 0.1f) dt = 0.1f;
     if (dt <= 0.0f) dt = 1.0f / 60.0f;
+    g_lastRenderT = now;
     [EAGLContext setCurrentContext:self.ctx];
     g_game.tick(dt);
     g_game.render();
@@ -500,7 +542,7 @@ static int g_glW = 0, g_glH = 0;
 
 - (void)dispatchTouches:(NSSet<UITouch*>*)touches action:(int)action {
     if (!g_inited) return;
-    CGFloat sc = self.view.contentScaleFactor;
+    CGFloat sc = [self nativeScale];
     for (UITouch* t in touches) {
         CGPoint p = [t locationInView:self.view];
         int tid = (int)(((uintptr_t)(__bridge void*)t) & 0x7fffffff);
@@ -527,6 +569,7 @@ static int g_glW = 0, g_glH = 0;
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self.link invalidate];
+    [self.fallbackTimer invalidate];
 }
 
 @end
