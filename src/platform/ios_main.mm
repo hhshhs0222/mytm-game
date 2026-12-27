@@ -33,6 +33,11 @@ static bool g_presentFail = false;
 static CFTimeInterval g_lastRenderT = 0.0;
 static CFTimeInterval g_initT = 0.0;
 static dispatch_source_t g_dispTimer = nullptr;
+static volatile int g_tickCalls = 0;
+static volatile int g_tickStage = -1;   // 0 进入 tick / 1 tick 完成 / 2 render 完成 / 3 present 完成
+static volatile int g_timerCalls = 0;
+static volatile int g_stateSnap = -1;
+static volatile int g_glErr = 0;
 static int g_frameCount = 0;
 
 // ---------- AudioQueue 音频输出（统一重采样到 22050 Hz，4 缓冲轮转） ----------
@@ -338,12 +343,18 @@ static int g_glW = 0, g_glH = 0;
     dispatch_source_set_event_handler(g_dispTimer, ^{
         MyTMViewController* me = weakSelf;
         if (!me) return;
+        ++g_timerCalls;
         CFTimeInterval now = CACurrentMediaTime();
         if (now - g_lastRenderT > 0.05) [me tick];
-        if (g_inited && g_frameCount == 0 && now - g_initT > 2.0) {
-            me.bootLabel.text = @"渲染未启动：GL 已就绪但 0 帧";
+        if (!g_inited) return;
+        if (me.bootLabel.hidden) {
             me.bootLabel.hidden = NO;
+            me.bootLabel.frame = CGRectMake(40, 40, me.view.bounds.size.width - 80, 80);
         }
+        me.bootLabel.text = [NSString stringWithFormat:
+            @"帧 %d  tick %d  阶段 %d  定时 %d\n状态 %d  缓冲 %dx%d  present失败 %d  glErr 0x%x  init %d",
+            g_frameCount, g_tickCalls, g_tickStage, g_timerCalls,
+            g_stateSnap, g_glW, g_glH, (int)g_presentFail, (unsigned)g_glErr, (int)g_inited];
     });
     dispatch_resume(g_dispTimer);
 }
@@ -453,14 +464,13 @@ static int g_glW = 0, g_glH = 0;
 
 - (void)updateDebugLabel {
     if (!self.bootLabel) return;
-    // 只在真的启动失败时显示提示；正常运行/渲染中一律不显示
-    if (g_inited) { self.bootLabel.hidden = YES; return; }
     NSString* txt;
     if (self.ctx == nil) {
-        txt = @"MyTM 启动失败：EAGLContext 创建失败（OpenGL ES 3 不可用）";
+        txt = @"启动失败：EAGLContext 创建失败（OpenGL ES 3 不可用）";
+    } else if (!g_inited) {
+        txt = [NSString stringWithFormat:@"启动中：%@", [NSString stringWithUTF8String:g_bootMsg.c_str()]];
     } else {
-        txt = [NSString stringWithFormat:@"MyTM 启动失败：%@",
-               [NSString stringWithUTF8String:g_bootMsg.c_str()]];
+        txt = [NSString stringWithFormat:@"GL 就绪 %dx%d 等待首帧 tick %d 定时 %d", g_glW, g_glH, g_tickCalls, g_timerCalls];
     }
     self.bootLabel.text = txt;
     self.bootLabel.hidden = NO;
@@ -478,7 +488,7 @@ static int g_glW = 0, g_glH = 0;
     self.bootLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.65];
     self.bootLabel.font = [UIFont monospacedSystemFontOfSize:20 weight:UIFontWeightMedium];
     self.bootLabel.userInteractionEnabled = NO;
-    self.bootLabel.hidden = YES;
+    self.bootLabel.hidden = NO;
     [self.view addSubview:self.bootLabel];
     [self updateDebugLabel];
     [self startRenderLoop];
@@ -547,6 +557,8 @@ static int g_glW = 0, g_glH = 0;
 
 - (void)tick {
     if (!g_inited || !self.ctx) return;
+    ++g_tickCalls;
+    g_tickStage = 0;
     CFTimeInterval now = CACurrentMediaTime();
     float dt = (float)(now - g_lastT);
     g_lastT = now;
@@ -555,9 +567,14 @@ static int g_glW = 0, g_glH = 0;
     g_lastRenderT = now;
     [EAGLContext setCurrentContext:self.ctx];
     g_game.tick(dt);
+    g_tickStage = 1;
+    g_stateSnap = (int)g_game.state();
     g_game.render();
+    g_tickStage = 2;
     glBindRenderbuffer(GL_RENDERBUFFER, g_colorRb);
     g_presentFail = ![self.ctx presentRenderbuffer:GL_RENDERBUFFER];
+    g_glErr = (int)glGetError();
+    g_tickStage = 3;
     ++g_frameCount;
     if (g_frameCount < 60 && (g_frameCount % 10) == 1) [self updateDebugLabel];
 }
