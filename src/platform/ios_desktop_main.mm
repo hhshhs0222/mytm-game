@@ -18,7 +18,7 @@
 #include "render/gl_common.h"
 #include "platform/ios_glfw_shim.h"
 
-extern "C" int mytm_desktop_main(int argc, char** argv);
+int mytm_desktop_main(int argc, char** argv);
 extern "C" void iosInputInjectText(const char* utf8);
 
 // ---------------- 日志 ----------------
