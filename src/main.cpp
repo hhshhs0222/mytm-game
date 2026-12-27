@@ -3,7 +3,8 @@
 // 走路骨骼动画 / 聊天栏与麦克风 / 音效 / 局域网联机 / MOUSTACHE 工作室版权标识
 #include "render/gl_common.h"
 #ifdef __APPLE__
-#include <mach-o/dyld.h>
+// 不直接包含 <mach-o/dyld.h>（其 mach-o/loader.h 的 struct section 会和 Bk::section 重名）
+extern "C" int _NSGetExecutablePath(char* buf, uint32_t* bufsize);
 #endif
 #include <cstdint>
 #include <cstdio>
