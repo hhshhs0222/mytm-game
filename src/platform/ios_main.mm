@@ -370,15 +370,6 @@ static int g_glW = 0, g_glH = 0;
         iosLog("timer %d tickCalls=%d stage=%d frame=%d", g_timerCalls, g_tickCalls, g_tickStage, g_frameCount);
         CFTimeInterval now = CACurrentMediaTime();
         if (now - g_lastRenderT > 0.05) [me tick];
-        if (!g_inited) return;
-        if (me.bootLabel.hidden) {
-            me.bootLabel.hidden = NO;
-            me.bootLabel.frame = CGRectMake(40, 40, me.view.bounds.size.width - 80, 80);
-        }
-        me.bootLabel.text = [NSString stringWithFormat:
-            @"帧 %d  tick %d  阶段 %d  定时 %d\n状态 %d  缓冲 %dx%d  present失败 %d  glErr 0x%x  init %d",
-            g_frameCount, g_tickCalls, g_tickStage, g_timerCalls,
-            g_stateSnap, g_glW, g_glH, (int)g_presentFail, (unsigned)g_glErr, (int)g_inited];
     });
     dispatch_resume(g_dispTimer);
 }
@@ -510,17 +501,7 @@ static int g_glW = 0, g_glH = 0;
 }
 
 - (void)updateDebugLabel {
-    if (!self.bootLabel) return;
-    NSString* txt;
-    if (self.ctx == nil) {
-        txt = @"启动失败：EAGLContext 创建失败（OpenGL ES 3 不可用）";
-    } else if (!g_inited) {
-        txt = [NSString stringWithFormat:@"启动中：%@", [NSString stringWithUTF8String:g_bootMsg.c_str()]];
-    } else {
-        txt = [NSString stringWithFormat:@"GL 就绪 %dx%d 等待首帧 tick %d 定时 %d", g_glW, g_glH, g_tickCalls, g_timerCalls];
-    }
-    self.bootLabel.text = txt;
-    self.bootLabel.hidden = NO;
+    // 调试已结束：不再在屏幕上绘制诊断标签（日志仍写入 Documents/mytm_boot.log）
 }
 
 - (void)viewDidLoad {
@@ -529,13 +510,6 @@ static int g_glW = 0, g_glH = 0;
     g_logT0 = CACurrentMediaTime();
     NSString* docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     NSString* logPath = [docs stringByAppendingPathComponent:@"mytm_boot.log"];
-    NSString* oldLog = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
-    if (oldLog.length > 0) {
-        NSArray<NSString*>* lines = [oldLog componentsSeparatedByString:@"\n"];
-        NSUInteger n = lines.count;
-        NSUInteger from = n > 16 ? n - 16 : 0;
-        self.prevLog = [[lines subarrayWithRange:NSMakeRange(from, n - from)] componentsJoinedByString:@"\n"];
-    }
     g_logf = fopen(logPath.UTF8String, "w");
     iosLog("=== launch === viewDidLoad");
 
@@ -544,25 +518,6 @@ static int g_glW = 0, g_glH = 0;
     if (self.ctx) [EAGLContext setCurrentContext:self.ctx];
     [self setupCallbacks];
 
-    self.bootLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 16, 10, 10)];
-    self.bootLabel.numberOfLines = 0;
-    self.bootLabel.textColor = [UIColor whiteColor];
-    self.bootLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.65];
-    self.bootLabel.font = [UIFont monospacedSystemFontOfSize:20 weight:UIFontWeightMedium];
-    self.bootLabel.userInteractionEnabled = NO;
-    self.bootLabel.hidden = NO;
-    [self.view addSubview:self.bootLabel];
-
-    if (self.prevLog.length > 0) {
-        self.prevLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 200, 900, 500)];
-        self.prevLabel.numberOfLines = 0;
-        self.prevLabel.textColor = [UIColor colorWithRed:1.0 green:0.85 blue:0.4 alpha:1.0];
-        self.prevLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
-        self.prevLabel.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightRegular];
-        self.prevLabel.userInteractionEnabled = NO;
-        self.prevLabel.text = [@"上次运行日志尾部：\n" stringByAppendingString:self.prevLog];
-        [self.view addSubview:self.prevLabel];
-    }
     [self updateDebugLabel];
     [self startRenderLoop];
 
@@ -603,12 +558,6 @@ static int g_glW = 0, g_glH = 0;
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGSize bs = self.view.bounds.size;
-    if (self.bootLabel) {
-        self.bootLabel.frame = CGRectMake(20, 20, bs.width - 40, 90);
-    }
-    if (self.prevLabel) {
-        self.prevLabel.frame = CGRectMake(20, 150, bs.width - 40, bs.height - 320);
-    }
     if (!self.ctx) return;
     CGFloat sc = [self nativeScale];
     int wantW = (int)lround(bs.width * sc);
