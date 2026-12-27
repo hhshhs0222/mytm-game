@@ -29,6 +29,8 @@ static Renderer g_r;
 static MobileGame g_game;
 static CFTimeInterval g_lastT = 0.0;
 static bool g_inited = false;
+static bool g_presentFail = false;
+static int g_frameCount = 0;
 
 // ---------- AudioQueue 音频输出（统一重采样到 22050 Hz，4 缓冲轮转） ----------
 static const int kAqRate = 22050;
@@ -228,9 +230,11 @@ static std::string iosHttpRequest(const std::string& method, const std::string& 
 }
 
 // ---------- 启动游戏核心 ----------
+static std::string g_bootMsg = "启动中…";
 static void bootstrap(int w, int h) {
     if (g_inited) return;
-    if (!g_r.init()) return;
+    if (!g_r.init()) { g_bootMsg = "OpenGL 初始化失败（着色器编译/程序链接失败）"; return; }
+    g_bootMsg = "GL 已就绪";
     iosAudioInit();
     g_game.audio().setPcmSink(iosAudioSink);
     // iOS 不允许在后台维持本地回环监听：授权走 ASWebAuthenticationSession + mytm://oauth/callback
@@ -256,6 +260,7 @@ static int g_glW = 0, g_glH = 0;
 @interface MyTMViewController : UIViewController
 @property (nonatomic, strong) CADisplayLink* link;
 @property (nonatomic, strong) EAGLContext* ctx;
+@property (nonatomic, strong) UILabel* bootLabel;
 @end
 
 @implementation MyTMViewController
@@ -311,27 +316,35 @@ static int g_glW = 0, g_glH = 0;
     }
 }
 
-// 创建 / 重建 EAGL 颜色与深度缓冲（首次启动、旋转、分屏尺寸变化时调用）
-- (void)setupBuffers {
-    if (!self.ctx) return;
+// 创建 / 重建 EAGL 颜色与深度缓冲（必须视图已在窗口里；drawable 尺寸为 0 时自动重试）
+- (BOOL)setupBuffers {
+    if (!self.ctx) {
+        g_bootMsg = "EAGLContext 初始化失败（设备不支持 OpenGL ES 3）";
+        return NO;
+    }
+    if (!self.view.window) return NO;
     [EAGLContext setCurrentContext:self.ctx];
     if (g_fbo) { glDeleteFramebuffers(1, &g_fbo); g_fbo = 0; }
     if (g_colorRb) { glDeleteRenderbuffers(1, &g_colorRb); g_colorRb = 0; }
     if (g_depthRb) { glDeleteRenderbuffers(1, &g_depthRb); g_depthRb = 0; }
 
     CAEAGLLayer* layer = (CAEAGLLayer*)self.view.layer;
-    layer.drawableProperties = @{kEAGLDrawablePropertyRetainedBacking: @NO,
+    layer.drawableProperties = @{kEAGLDrawablePropertyRetainedBacking: @YES,
                                  kEAGLDrawablePropertyColorFormat: kEAGLColorFormatRGBA8};
     layer.opaque = YES;
-    layer.contentsScale = UIScreen.mainScreen.scale;
+    CGFloat scale = self.view.contentScaleFactor > 0 ? self.view.contentScaleFactor : 2.0;
+    layer.contentsScale = scale;
 
     glGenRenderbuffers(1, &g_colorRb);
     glBindRenderbuffer(GL_RENDERBUFFER, g_colorRb);
-    [self.ctx renderbufferStorage:GL_RENDERBUFFER fromDrawable:layer];
+    BOOL allocOk = [self.ctx renderbufferStorage:GL_RENDERBUFFER fromDrawable:layer];
     GLint w = 0, h = 0;
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &w);
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &h);
-    if (w <= 0 || h <= 0) return;
+    if (!allocOk || w <= 0 || h <= 0) {
+        g_bootMsg = "等待可绘制图层…";
+        return NO;
+    }
 
     glGenRenderbuffers(1, &g_depthRb);
     glBindRenderbuffer(GL_RENDERBUFFER, g_depthRb);
@@ -341,6 +354,11 @@ static int g_glW = 0, g_glH = 0;
     glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_colorRb);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_depthRb);
+    GLenum fbs = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (fbs != GL_FRAMEBUFFER_COMPLETE) {
+        g_bootMsg = [NSString stringWithFormat:@"帧缓冲不完整 (0x%x)", (unsigned)fbs].UTF8String;
+        return NO;
+    }
 
     g_glW = (int)w;
     g_glH = (int)h;
@@ -350,23 +368,53 @@ static int g_glW = 0, g_glH = 0;
         g_game.resize((int)w, (int)h);
     }
     [self applySafeArea];
+    return g_inited;
+}
+
+- (void)loadView {
+    // 用 EAGL 图层作为根视图；尺寸由窗口/约束决定，不再依赖 UIScreen.mainScreen（iOS 26 已弃用）
+    MyTMEAGLView* v = [[MyTMEAGLView alloc] initWithFrame:CGRectZero];
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    v.multipleTouchEnabled = YES;
+    v.opaque = YES;
+    v.backgroundColor = [UIColor blackColor];
+    self.view = v;
+}
+
+- (void)updateDebugLabel {
+    if (!self.bootLabel) return;
+    if (g_inited && g_frameCount > 30) { self.bootLabel.hidden = YES; return; }
+    NSString* txt;
+    if (self.ctx == nil) {
+        txt = @"MyTM 启动失败：EAGLContext 创建失败（OpenGL ES 3 不可用）";
+    } else if (!g_inited) {
+        txt = [NSString stringWithFormat:@"MyTM 启动中：%@\n视图 %.0fx%.0f 倍率 %.1f 窗口 %@",
+               [NSString stringWithUTF8String:g_bootMsg.c_str()],
+               self.view.bounds.size.width, self.view.bounds.size.height,
+               self.view.contentScaleFactor, self.view.window ? @"已挂载" : @"未挂载"];
+    } else {
+        txt = [NSString stringWithFormat:@"MyTM 运行中：%dx%d 已绘制 %d 帧%@",
+               g_glW, g_glH, g_frameCount,
+               g_presentFail ? @"（present 返回 NO）" : @""];
+    }
+    self.bootLabel.text = txt;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view = [[MyTMEAGLView alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.view.multipleTouchEnabled = YES;
-    self.view.contentScaleFactor = UIScreen.mainScreen.scale;
-
     self.ctx = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIProfile3_0];
-    [EAGLContext setCurrentContext:self.ctx];
-    [self setupBuffers];
+    if (self.ctx) [EAGLContext setCurrentContext:self.ctx];
     [self setupCallbacks];
 
-    g_lastT = CACurrentMediaTime();
-    self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
-    [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    self.bootLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 16, 10, 10)];
+    self.bootLabel.numberOfLines = 0;
+    self.bootLabel.textColor = [UIColor whiteColor];
+    self.bootLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.65];
+    self.bootLabel.font = [UIFont monospacedSystemFontOfSize:20 weight:UIFontWeightMedium];
+    self.bootLabel.userInteractionEnabled = NO;
+    self.bootLabel.hidden = NO;
+    [self.view addSubview:self.bootLabel];
+    [self updateDebugLabel];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(onResignActive)
@@ -374,15 +422,51 @@ static int g_glW = 0, g_glH = 0;
                                                object:nil];
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    if (!self.ctx) return;
-    CGFloat sc = self.view.contentScaleFactor;
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self tryStartRendering];
+    if (!self.link) {
+        g_lastT = CACurrentMediaTime();
+        self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+        [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)tryStartRendering {
+    if (!self.ctx) { [self updateDebugLabel]; return; }
+    CGFloat sc = self.view.contentScaleFactor > 0 ? self.view.contentScaleFactor : 2.0;
     int wantW = (int)lround(self.view.bounds.size.width * sc);
     int wantH = (int)lround(self.view.bounds.size.height * sc);
-    if (wantW <= 0 || wantH <= 0) return;
-    if (wantW != g_glW || wantH != g_glH) {
-        [self setupBuffers];
+    BOOL ok = NO;
+    if (wantW > 0 && wantH > 0 && (wantW != g_glW || wantH != g_glH || !g_inited || !g_fbo)) {
+        ok = [self setupBuffers];
+    } else if (g_fbo) {
+        ok = g_inited;
+    }
+    if (!ok) {
+        [self updateDebugLabel];
+        __weak MyTMViewController* weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf tryStartRendering];
+        });
+    } else {
+        [self updateDebugLabel];
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGSize bs = self.view.bounds.size;
+    if (self.bootLabel) {
+        self.bootLabel.frame = CGRectMake(20, 20, bs.width - 40, 90);
+    }
+    if (!self.ctx) return;
+    CGFloat sc = self.view.contentScaleFactor > 0 ? self.view.contentScaleFactor : 2.0;
+    int wantW = (int)lround(bs.width * sc);
+    int wantH = (int)lround(bs.height * sc);
+    if (wantW <= 0 || wantH <= 0 || !self.view.window) return;
+    if (wantW != g_glW || wantH != g_glH || !g_inited) {
+        if ([self setupBuffers]) [self updateDebugLabel];
     } else {
         [self applySafeArea];
     }
@@ -399,15 +483,19 @@ static int g_glW = 0, g_glH = 0;
 }
 
 - (void)tick {
-    if (!g_inited) return;
+    if (!g_inited || !self.ctx) return;
     CFTimeInterval now = CACurrentMediaTime();
     float dt = (float)(now - g_lastT);
     g_lastT = now;
     if (dt > 0.1f) dt = 0.1f;
     if (dt <= 0.0f) dt = 1.0f / 60.0f;
+    [EAGLContext setCurrentContext:self.ctx];
     g_game.tick(dt);
     g_game.render();
-    [self.ctx presentRenderbuffer:GL_RENDERBUFFER];
+    glBindRenderbuffer(GL_RENDERBUFFER, g_colorRb);
+    g_presentFail = ![self.ctx presentRenderbuffer:GL_RENDERBUFFER];
+    ++g_frameCount;
+    if (g_frameCount < 60 && (g_frameCount % 10) == 1) [self updateDebugLabel];
 }
 
 - (void)dispatchTouches:(NSSet<UITouch*>*)touches action:(int)action {
@@ -458,6 +546,7 @@ static int g_glW = 0, g_glH = 0;
     UIWindowScene* ws = (UIWindowScene*)scene;
     self.window = [[UIWindow alloc] initWithWindowScene:ws];
     self.window.frame = ws.coordinateSpace.bounds;
+    self.window.backgroundColor = [UIColor blackColor];
     self.window.rootViewController = [MyTMViewController new];
     [self.window makeKeyAndVisible];
 }
