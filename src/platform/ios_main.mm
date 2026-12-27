@@ -3,6 +3,10 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include "render/gl_common.h"   // MYTM_GLES：工程内置 GLES3 头（兼容 iOS 26 SDK）
+#ifndef kEAGLRenderingAPIProfile3_0
+// OpenGLES/EAGL.h 中的枚举值（不依赖系统 OpenGLES 头文件时自备定义）
+#define kEAGLRenderingAPIProfile3_0 ((EAGLRenderingAPI)3)
+#endif
 #import <AudioToolbox/AudioToolbox.h>
 #import <AuthenticationServices/AuthenticationServices.h>
 #include <algorithm>
