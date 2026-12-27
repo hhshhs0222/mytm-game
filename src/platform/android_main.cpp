@@ -233,6 +233,20 @@ int32_t handleTouch(AInputEvent* ev) {
     return 1;
 }
 
+static int keyCodeToAscii(int code) {
+    if (code >= AKEYCODE_A && code <= AKEYCODE_Z) return 'a' + (code - AKEYCODE_A);
+    if (code >= AKEYCODE_0 && code <= AKEYCODE_9) return '0' + (code - AKEYCODE_0);
+    if (code == AKEYCODE_SPACE) return ' ';
+    if (code == AKEYCODE_PERIOD) return '.';
+    if (code == AKEYCODE_COMMA) return ',';
+    if (code == AKEYCODE_MINUS) return '-';
+    if (code == AKEYCODE_UNDERLINE) return '_';
+    if (code == AKEYCODE_SLASH) return '/';
+    if (code == AKEYCODE_COLON) return ':';
+    if (code == AKEYCODE_AT) return '@';
+    return 0;
+}
+
 int32_t handleKey(android_app* app, AInputEvent* ev) {
     if (AKeyEvent_getAction(ev) != AKEY_EVENT_ACTION_DOWN) return 0;
     int code = AKeyEvent_getKeyCode(ev);
@@ -248,7 +262,7 @@ int32_t handleKey(android_app* app, AInputEvent* ev) {
         } else if (code == AKEYCODE_BACK || code == AKEYCODE_ESCAPE) {
             endTextInput();
         } else {
-            int uc = AKeyEvent_getUnicodeChar(ev);
+            int uc = keyCodeToAscii(code);
             if (uc >= 32 && g_textBuf.size() < 120) mytm::appendUtf8(g_textBuf, (unsigned)uc);
         }
         return 1;

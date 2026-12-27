@@ -131,12 +131,18 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-glfw
       - name: Build
         shell: msys2 {0}
         run: |
           set -e
-          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
+          curl -sSL -o glfw.tar.gz https://github.com/glfw/glfw/archive/refs/tags/3.3.9.tar.gz
+          tar xzf glfw.tar.gz
+          cmake -S glfw-3.3.9 -B glfw-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DGLFW_BUILD_EXAMPLES=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_DOCS=OFF \
+            -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="$PWD/glfw-prefix"
+          cmake --build glfw-build -j 2
+          cmake --install glfw-build
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/glfw-prefix"
           cmake --build build-win -j 2
           mkdir -p pkg/MyTM
           cp build-win/mytm.exe pkg/MyTM/MyTM.exe
