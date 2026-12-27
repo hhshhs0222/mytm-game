@@ -240,9 +240,7 @@ static int keyCodeToAscii(int code) {
     if (code == AKEYCODE_PERIOD) return '.';
     if (code == AKEYCODE_COMMA) return ',';
     if (code == AKEYCODE_MINUS) return '-';
-    if (code == AKEYCODE_UNDERLINE) return '_';
     if (code == AKEYCODE_SLASH) return '/';
-    if (code == AKEYCODE_COLON) return ':';
     if (code == AKEYCODE_AT) return '@';
     return 0;
 }

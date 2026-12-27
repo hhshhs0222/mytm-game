@@ -839,6 +839,9 @@ bool App::init() {
         if (a) a->scrollDelta += dy;
     });
     glfwMakeContextCurrent(win);
+#if defined(_WIN32)
+    if (!mytmLoadGL()) { std::printf("[app] OpenGL 3.3 函数加载失败\n"); return false; }
+#endif
     glfwSwapInterval(1);
     if (!r.init()) return false;
     r.setViewport(w, h);
