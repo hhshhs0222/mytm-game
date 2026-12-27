@@ -1,7 +1,7 @@
 // iOS GLFW 兼容层实现：把原版 main.cpp 的窗口/输入/交换缓冲映射到 UIKit + EAGL + 离屏 FBO 读回显示
+#define MYTM_IOS_NO_VP_MACRO 1
 #include "platform/ios_glfw_shim.h"
 #include "render/gl_common.h"
-#undef glViewport
 
 #include <mach/mach_time.h>
 #include <unistd.h>
