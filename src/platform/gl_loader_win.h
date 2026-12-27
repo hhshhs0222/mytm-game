@@ -10,6 +10,17 @@
 #include <windows.h>
 #include <GL/gl.h>
 #include <GLFW/glfw3.h>
+#include <cstddef>
+
+// MinGW 的 GL/gl.h 只到 GL 1.1，缺这些类型
+#ifndef GL_SIZEIPTR_DEFINED
+#define GL_SIZEIPTR_DEFINED
+typedef std::ptrdiff_t GLsizeiptr;
+#endif
+#ifndef GL_CHAR_DEFINED
+#define GL_CHAR_DEFINED
+typedef char GLchar;
+#endif
 
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
