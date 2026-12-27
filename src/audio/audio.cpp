@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#if defined(MYTM_GLES) && defined(__APPLE__)
+extern "C" void iosAudioInit();
+extern "C" void iosAudioPush(const int16_t* data, size_t frames, int rate);
+#endif
 
 #ifdef MYTM_HAS_ALSA
 #include <alsa/asoundlib.h>
@@ -176,6 +180,9 @@ bool AudioEngine::init() {
     }
 #elif defined(_WIN32)
     ready_ = true;
+#elif defined(MYTM_GLES) && defined(__APPLE__)
+    iosAudioInit();
+    ready_ = true;
 #endif
     return ready_;
 }
@@ -209,6 +216,10 @@ void AudioEngine::outputPcm(const int16_t* data, size_t frames, int rate) {
         pcmSink_(buf.data(), buf.size(), rate);
         return;
     }
+#if defined(MYTM_GLES) && defined(__APPLE__)
+    iosAudioPush(buf.data(), buf.size(), rate);
+    return;
+#endif
 #ifdef MYTM_HAS_ALSA
     snd_pcm_t* pcm = (snd_pcm_t*)handle_;
     if (lastRate_ != rate) {

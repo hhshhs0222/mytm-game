@@ -3,6 +3,10 @@
 #if defined(MYTM_GLES)
 // 统一用工程内置的 Khronos GLES3 头（iOS 26 SDK 的 OpenGLES.framework 头文件布局已变，不再依赖系统头）
 #include <GLES3/gl3.h>
+#if defined(__APPLE__)
+// iOS：不依赖系统 GLFW，用本工程 GLFW 兼容层声明（供原版 main.cpp 直接编译）
+#include "platform/ios_glfw_shim.h"
+#endif
 #elif defined(_WIN32)
 // Windows：GL 1.1 静态头 + 运行时加载 OpenGL 3.3 函数
 #include "platform/gl_loader_win.h"

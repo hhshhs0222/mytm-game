@@ -32,6 +32,9 @@ extern "C" int _NSGetExecutablePath(char* buf, uint32_t* bufsize);
 #include "core/brand.h"
 #include "core/account.h"
 #include "platform/desktop_platform.h"
+#if defined(MYTM_GLES) && defined(__APPLE__)
+#include "platform/ios_desktop_platform.h"
+#endif
 #include "core/save.h"
 #include "core/structure.h"
 #include "core/gameplay.h"
@@ -386,7 +389,11 @@ void App::triggerClick(int act, int arg) {
     case CA_GateLogin:
         audio.play(mytm::Sfx::Click);
         guestMode = false;
+#if defined(MYTM_GLES) && defined(__APPLE__)
+        account.startLogin(false);   // iOS：用 ASWebAuthenticationSession + mytm:// 回调，不起本地回环
+#else
         account.startLogin(true);
+#endif
         break;
     case CA_GateGuest:
         if (account.guestExhausted()) {
@@ -850,7 +857,13 @@ bool App::init() {
     audio.init();
     mods.ensureDirs();
     account.load();
+#if defined(MYTM_GLES) && defined(__APPLE__)
+    account.openUrl = [this](const std::string& u) {
+        mytm::iosplat::startOAuth(u, [this](const std::string& cb) { this->account.submitCallbackUrl(cb); });
+    };
+#else
     account.openUrl = [](const std::string& u) { mytm::desktop::openInBrowser(u); };
+#endif
     account.http = [](const std::string& method, const std::string& url,
                       const std::string& headers, const std::string& body) {
         return mytm::desktop::httpRequest(method, url, headers, body);

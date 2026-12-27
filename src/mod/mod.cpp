@@ -1,5 +1,8 @@
 // MyTM 模组与加载器实现
 #include "mod/mod.h"
+#if defined(MYTM_GLES) && defined(__APPLE__)
+#include "platform/ios_glfw_shim.h"
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -431,7 +434,10 @@ std::string ModManager::systemPickFile(const std::string& ext) {
     std::string e = upper(ext);
     if (!e.empty() && e.front() != '.') e = "." + e;
     std::string out;
-#if defined(__linux__)
+#if defined(MYTM_GLES) && defined(__APPLE__)
+    // iOS：系统文件选择器（UIDocumentPicker），选中文件复制到 inbox 后返回路径
+    out = iosPickFile(e);
+#elif defined(__linux__)
     std::string cmd = "zenity --file-selection --title='MyTM 导入' --file-filter='*" + e + "' 2>/dev/null";
     FILE* f = popen(cmd.c_str(), "r");
     if (f) {

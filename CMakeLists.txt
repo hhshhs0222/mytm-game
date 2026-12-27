@@ -42,13 +42,30 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # ---------- iOS（GLES3，UIKit，与桌面一致的共享核心 mobile_game） ----------
     add_definitions(-DMYTM_GLES)
     set(ASSET_CAT "${CMAKE_CURRENT_SOURCE_DIR}/ios/Assets.xcassets")
+    # iOS 直接编译原版桌面 src/main.cpp（8 项主菜单与全部功能原样保留），
+    # 仅通过 ios_glfw_shim / ios_desktop_main / ios_desktop_platform 提供平台适配层
+    file(GLOB IOS_SKINS "${CMAKE_CURRENT_SOURCE_DIR}/assets/skins/*.png")
+    file(GLOB IOS_EXAMPLES "${CMAKE_CURRENT_SOURCE_DIR}/examples/*")
     add_executable(mytm MACOSX_BUNDLE
-        src/platform/ios_main.mm
-        src/platform/mobile_game.cpp
+        src/main.cpp
+        src/platform/ios_desktop_main.mm
+        src/platform/ios_glfw_shim.mm
+        src/platform/ios_desktop_platform.mm
         ${ASSET_CAT}
+        ${IOS_SKINS}
+        ${IOS_EXAMPLES}
         ${CORE_SOURCES})
-    set_source_files_properties(src/platform/ios_main.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(src/main.cpp PROPERTIES COMPILE_FLAGS "-Dmain=mytm_desktop_main")
+    set_source_files_properties(src/platform/ios_desktop_main.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(src/platform/ios_glfw_shim.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(src/platform/ios_desktop_platform.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     set_source_files_properties(${ASSET_CAT} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    foreach(f ${IOS_SKINS})
+        set_source_files_properties(${f} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/assets/skins")
+    endforeach()
+    foreach(f ${IOS_EXAMPLES})
+        set_source_files_properties(${f} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/examples")
+    endforeach()
     target_include_directories(mytm PRIVATE src third_party)
     set_target_properties(mytm PROPERTIES
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist"
@@ -67,7 +84,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     target_link_libraries(mytm PRIVATE "-framework UIKit" "-framework QuartzCore"
                                      "-framework OpenGLES" "-framework AudioToolbox"
                                      "-framework AuthenticationServices" "-framework Foundation"
-                                     "-framework CoreGraphics")
+                                     "-framework CoreGraphics"
+                                     "-weak_framework UniformTypeIdentifiers")
 else()
     # ---------- Windows / macOS / Linux（GLFW + OpenGL 3.3 core） ----------
     find_package(OpenGL REQUIRED)
