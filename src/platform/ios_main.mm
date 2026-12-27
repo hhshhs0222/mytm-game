@@ -443,6 +443,25 @@ static int g_glW = 0, g_glH = 0;
 @property (nonatomic, strong) UIWindow* window;
 @end
 
+// iOS 13+/26 SDK：UIScene 生命周期（Xcode 26 / iOS 26 SDK 强制要求，否则启动即崩溃）
+@interface MyTMSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow* window;
+@end
+@implementation MyTMSceneDelegate
+- (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session
+      options:(UISceneConnectionOptions*)connectionOptions {
+    if (![scene isKindOfClass:[UIWindowScene class]]) return;
+    UIWindowScene* ws = (UIWindowScene*)scene;
+    self.window = [[UIWindow alloc] initWithWindowScene:ws];
+    self.window.frame = ws.coordinateSpace.bounds;
+    self.window.rootViewController = [MyTMViewController new];
+    [self.window makeKeyAndVisible];
+}
+- (void)sceneDidEnterBackground:(UIScene*)scene {
+    if (g_inited && g_game.state() == 1) g_game.togglePause();
+}
+@end
+
 @implementation MyTMAppDelegate
 - (BOOL)application:(UIApplication*)application
     didFinishLaunchingWithOptions:(NSDictionary*)launchOptions {
