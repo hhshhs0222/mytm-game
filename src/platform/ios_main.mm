@@ -31,6 +31,8 @@ static CFTimeInterval g_lastT = 0.0;
 static bool g_inited = false;
 static bool g_presentFail = false;
 static CFTimeInterval g_lastRenderT = 0.0;
+static CFTimeInterval g_initT = 0.0;
+static dispatch_source_t g_dispTimer = nullptr;
 static int g_frameCount = 0;
 
 // ---------- AudioQueue 音频输出（统一重采样到 22050 Hz，4 缓冲轮转） ----------
@@ -325,7 +327,29 @@ static int g_glW = 0, g_glH = 0;
     return s;
 }
 
+// 主线程 GCD 定时器兜底：即使 CADisplayLink/NSTimer 都不回调也能推进渲染
+- (void)startDispatchRenderLoop {
+    if (g_dispTimer) return;
+    dispatch_queue_t q = dispatch_get_main_queue();
+    g_dispTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(g_dispTimer, dispatch_time(DISPATCH_TIME_NOW, 0),
+                              16666666ull, 2000000ull);
+    __weak MyTMViewController* weakSelf = self;
+    dispatch_source_set_event_handler(g_dispTimer, ^{
+        MyTMViewController* me = weakSelf;
+        if (!me) return;
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now - g_lastRenderT > 0.05) [me tick];
+        if (g_inited && g_frameCount == 0 && now - g_initT > 2.0) {
+            me.bootLabel.text = @"渲染未启动：GL 已就绪但 0 帧";
+            me.bootLabel.hidden = NO;
+        }
+    });
+    dispatch_resume(g_dispTimer);
+}
+
 - (void)startRenderLoop {
+    [self startDispatchRenderLoop];
     if (!self.link) {
         g_lastT = CACurrentMediaTime();
         g_lastRenderT = g_lastT;
@@ -408,6 +432,8 @@ static int g_glW = 0, g_glH = 0;
     g_glH = (int)h;
     if (!g_inited) {
         bootstrap((int)w, (int)h);
+        g_initT = CACurrentMediaTime();
+        g_lastRenderT = g_initT - 1.0;
     } else {
         g_game.resize((int)w, (int)h);
     }
