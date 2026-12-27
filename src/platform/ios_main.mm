@@ -373,7 +373,7 @@ static int g_glW = 0, g_glH = 0;
 
 - (void)loadView {
     // 用 EAGL 图层作为根视图；尺寸由窗口/约束决定，不再依赖 UIScreen.mainScreen（iOS 26 已弃用）
-    MyTMEAGLView* v = [[MyTMEAGLView alloc] initWithFrame:CGRectZero];
+    MyTMEAGLView* v = [[MyTMEAGLView alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
     v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     v.multipleTouchEnabled = YES;
     v.opaque = YES;
