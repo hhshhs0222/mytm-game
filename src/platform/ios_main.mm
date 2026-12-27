@@ -292,6 +292,7 @@ static int g_glW = 0, g_glH = 0;
 @property (nonatomic, strong) UILabel* bootLabel;
 @property (nonatomic, strong) NSTimer* fallbackTimer;
 @property (nonatomic, strong) UILabel* prevLabel;
+@property (nonatomic, strong) UIImageView* imgView;
 @property (nonatomic, copy) NSString* prevLog;
 @end
 
@@ -483,11 +484,13 @@ static int g_glW = 0, g_glH = 0;
                                    kCGBitmapByteOrderDefault | kCGImageAlphaNoneSkipLast,
                                    prov, nullptr, false, kCGRenderingIntentDefault);
     if (img) {
-        self.view.layer.contents = (__bridge id)img;
+        UIImage* ui = [[UIImage alloc] initWithCGImage:img];
+        self.imgView.image = ui;
         CFRelease(img);
     }
     if (g_tickCalls <= 3 || (g_tickCalls % 300) == 0)
-        iosLog("showPixels %dx%d img=%p layer=%p", w, h, img, self.view.layer);
+        iosLog("showPixels %dx%d img=%p iv=%p win=%p viewWin=%p", w, h, img,
+               self.imgView, self.imgView.window, self.view.window);
     CGColorSpaceRelease(cs);
     CGDataProviderRelease(prov);
 }
@@ -519,6 +522,14 @@ static int g_glW = 0, g_glH = 0;
     iosLog("EAGLContext=%p", self.ctx);
     if (self.ctx) [EAGLContext setCurrentContext:self.ctx];
     [self setupCallbacks];
+
+    // 画面用 UIImageView 显示（layer.contents 在 iPadOS 26 上不显示，改用 UIKit 原生图片视图）
+    self.imgView = [[UIImageView alloc] initWithFrame:self.view.bounds];
+    self.imgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.imgView.contentMode = UIViewContentModeScaleToFill;
+    self.imgView.userInteractionEnabled = NO;
+    self.imgView.backgroundColor = [UIColor blackColor];
+    [self.view addSubview:self.imgView];
 
     [self updateDebugLabel];
     [self startRenderLoop];
