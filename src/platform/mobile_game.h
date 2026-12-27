@@ -19,6 +19,9 @@
 #include "net/lan.h"
 #include "render/renderer.h"
 
+// 平台诊断日志钩子（iOS 壳用它把启动/卡死位置写到文件）
+extern void (*g_mobileLogHook)(const char* msg);
+
 class MobileGame {
 public:
     MobileGame();
@@ -49,6 +52,7 @@ public:
     void togglePause();
 
     int state() const { return (int)state_; }   // 0 主菜单 / 1 游戏中 / 2 暂停 / 3 加载中 / 4 登录入口
+    int loadStepIndex() const { return loadStep_; }
     int width() const { return w_; }
     int height() const { return h_; }
     bool wantsQuit() const { return quit_; }

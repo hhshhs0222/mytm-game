@@ -11,6 +11,8 @@
 #import <AuthenticationServices/AuthenticationServices.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -38,6 +40,19 @@ static volatile int g_tickStage = -1;   // 0 进入 tick / 1 tick 完成 / 2 ren
 static volatile int g_timerCalls = 0;
 static volatile int g_stateSnap = -1;
 static volatile int g_glErr = 0;
+static FILE* g_logf = nullptr;
+static double g_logT0 = 0.0;
+static void iosLog(const char* fmt, ...) {
+    if (!g_logf) return;
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    fprintf(g_logf, "[%.3f] %s\n", CACurrentMediaTime() - g_logT0, buf);
+    fflush(g_logf);
+}
+static void iosLogHook(const char* msg) { iosLog("%s", msg); }
 static int g_frameCount = 0;
 
 // ---------- AudioQueue 音频输出（统一重采样到 22050 Hz，4 缓冲轮转） ----------
@@ -241,6 +256,8 @@ static std::string iosHttpRequest(const std::string& method, const std::string& 
 static std::string g_bootMsg = "启动中…";
 static void bootstrap(int w, int h) {
     if (g_inited) return;
+    iosLog("bootstrap %dx%d begin", w, h);
+    g_mobileLogHook = iosLogHook;
     if (!g_r.init()) { g_bootMsg = "OpenGL 初始化失败（着色器编译/程序链接失败）"; return; }
     g_bootMsg = "GL 已就绪";
     iosAudioInit();
@@ -255,6 +272,7 @@ static void bootstrap(int w, int h) {
     g_game.resize(w, h);
     g_game.init(&g_r);
     g_inited = true;
+    iosLog("bootstrap done w=%d h=%d state=%d step=%d", w, h, g_game.state(), g_game.loadStepIndex());
 }
 
 static int g_glW = 0, g_glH = 0;
@@ -270,6 +288,8 @@ static int g_glW = 0, g_glH = 0;
 @property (nonatomic, strong) EAGLContext* ctx;
 @property (nonatomic, strong) UILabel* bootLabel;
 @property (nonatomic, strong) NSTimer* fallbackTimer;
+@property (nonatomic, strong) UILabel* prevLabel;
+@property (nonatomic, copy) NSString* prevLog;
 @end
 
 @implementation MyTMViewController
@@ -344,6 +364,7 @@ static int g_glW = 0, g_glH = 0;
         MyTMViewController* me = weakSelf;
         if (!me) return;
         ++g_timerCalls;
+        iosLog("timer %d tickCalls=%d stage=%d frame=%d", g_timerCalls, g_tickCalls, g_tickStage, g_frameCount);
         CFTimeInterval now = CACurrentMediaTime();
         if (now - g_lastRenderT > 0.05) [me tick];
         if (!g_inited) return;
@@ -439,6 +460,7 @@ static int g_glW = 0, g_glH = 0;
         return NO;
     }
 
+    iosLog("setupBuffers drawable %dx%d", (int)w, (int)h);
     g_glW = (int)w;
     g_glH = (int)h;
     if (!g_inited) {
@@ -478,7 +500,22 @@ static int g_glW = 0, g_glH = 0;
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    // ---- 启动诊断日志：写到沙盒 Documents/mytm_boot.log，上次运行的尾部显示在屏幕下方 ----
+    g_logT0 = CACurrentMediaTime();
+    NSString* docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    NSString* logPath = [docs stringByAppendingPathComponent:@"mytm_boot.log"];
+    NSString* oldLog = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
+    if (oldLog.length > 0) {
+        NSArray<NSString*>* lines = [oldLog componentsSeparatedByString:@"\n"];
+        NSUInteger n = lines.count;
+        NSUInteger from = n > 16 ? n - 16 : 0;
+        self.prevLog = [[lines subarrayWithRange:NSMakeRange(from, n - from)] componentsJoinedByString:@"\n"];
+    }
+    g_logf = fopen(logPath.UTF8String, "w");
+    iosLog("=== launch === viewDidLoad");
+
     self.ctx = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIProfile3_0];
+    iosLog("EAGLContext=%p", self.ctx);
     if (self.ctx) [EAGLContext setCurrentContext:self.ctx];
     [self setupCallbacks];
 
@@ -490,6 +527,17 @@ static int g_glW = 0, g_glH = 0;
     self.bootLabel.userInteractionEnabled = NO;
     self.bootLabel.hidden = NO;
     [self.view addSubview:self.bootLabel];
+
+    if (self.prevLog.length > 0) {
+        self.prevLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 200, 900, 500)];
+        self.prevLabel.numberOfLines = 0;
+        self.prevLabel.textColor = [UIColor colorWithRed:1.0 green:0.85 blue:0.4 alpha:1.0];
+        self.prevLabel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.6];
+        self.prevLabel.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightRegular];
+        self.prevLabel.userInteractionEnabled = NO;
+        self.prevLabel.text = [@"上次运行日志尾部：\n" stringByAppendingString:self.prevLog];
+        [self.view addSubview:self.prevLabel];
+    }
     [self updateDebugLabel];
     [self startRenderLoop];
 
@@ -533,6 +581,9 @@ static int g_glW = 0, g_glH = 0;
     if (self.bootLabel) {
         self.bootLabel.frame = CGRectMake(20, 20, bs.width - 40, 90);
     }
+    if (self.prevLabel) {
+        self.prevLabel.frame = CGRectMake(20, 150, bs.width - 40, bs.height - 320);
+    }
     if (!self.ctx) return;
     CGFloat sc = [self nativeScale];
     int wantW = (int)lround(bs.width * sc);
@@ -559,6 +610,7 @@ static int g_glW = 0, g_glH = 0;
     if (!g_inited || !self.ctx) return;
     ++g_tickCalls;
     g_tickStage = 0;
+    iosLog("tick %d begin", g_tickCalls);
     CFTimeInterval now = CACurrentMediaTime();
     float dt = (float)(now - g_lastT);
     g_lastT = now;
@@ -569,13 +621,16 @@ static int g_glW = 0, g_glH = 0;
     g_game.tick(dt);
     g_tickStage = 1;
     g_stateSnap = (int)g_game.state();
+    iosLog("tick %d afterTick state=%d step=%d", g_tickCalls, g_stateSnap, g_game.loadStepIndex());
     g_game.render();
     g_tickStage = 2;
+    iosLog("tick %d afterRender", g_tickCalls);
     glBindRenderbuffer(GL_RENDERBUFFER, g_colorRb);
     g_presentFail = ![self.ctx presentRenderbuffer:GL_RENDERBUFFER];
     g_glErr = (int)glGetError();
     g_tickStage = 3;
     ++g_frameCount;
+    iosLog("tick %d afterPresent fail=%d glErr=0x%x", g_tickCalls, (int)g_presentFail, (unsigned)g_glErr);
     if (g_frameCount < 60 && (g_frameCount % 10) == 1) [self updateDebugLabel];
 }
 

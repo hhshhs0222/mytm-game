@@ -1,6 +1,7 @@
 // MyTM 移动端共享游戏核心实现（Android / iOS 共用）
 // 玩法规则与桌面端 main.cpp 保持一致：真实地形、多方块生物、生存/创造、快捷栏、饥饿、聊天与联机。
 #include "platform/mobile_game.h"
+#include <cstdio>
 #include "render/gl_common.h"
 #include "core/gameplay.h"
 #include "core/block.h"
@@ -171,13 +172,24 @@ void MobileGame::loadStep() {
 }
 
 // 加载推进：每个步骤至少停留一小段时间，进度条平滑追赶目标百分比，完成后进入主菜单
+void (*g_mobileLogHook)(const char* msg) = nullptr;
+
+static void mobileLog(const char* fmt, int a) {
+    if (!g_mobileLogHook) return;
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), fmt, a);
+    g_mobileLogHook(buf);
+}
+
 void MobileGame::loadingTick(float dt) {
     loadBlink_ += dt;
     if (loadStep_ < LOAD_STEPS) {
         loadT_ += dt;
         if (loadT_ >= 0.16f) {
             loadT_ = 0.0f;
+            mobileLog("loadstep begin %d", loadStep_);
             loadStep();
+            mobileLog("loadstep end %d", loadStep_);
             ++loadStep_;
         }
     }
