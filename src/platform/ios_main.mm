@@ -486,6 +486,8 @@ static int g_glW = 0, g_glH = 0;
         self.view.layer.contents = (__bridge id)img;
         CFRelease(img);
     }
+    if (g_tickCalls <= 3 || (g_tickCalls % 300) == 0)
+        iosLog("showPixels %dx%d img=%p layer=%p", w, h, img, self.view.layer);
     CGColorSpaceRelease(cs);
     CGDataProviderRelease(prov);
 }
@@ -599,11 +601,23 @@ static int g_glW = 0, g_glH = 0;
     g_game.render();
     g_tickStage = 2;
     iosLog("tick %d afterRender", g_tickCalls);
+    int errBefore = (int)glGetError();
+    GLint fbBind = -1;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fbBind);
     glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, g_glW, g_glH, GL_RGBA, GL_UNSIGNED_BYTE, g_readBuf.data());
-    g_glErr = (int)glGetError();
+    int errAfter = (int)glGetError();
+    g_glErr = errAfter;
     g_tickStage = 3;
+    // 读回后统计非零像素，确认到底画没画出来
+    uint64_t pxSum = 0;
+    for (size_t i = 0; i + 3 < g_readBuf.size(); i += 4 * 4096)
+        pxSum += g_readBuf[i] + g_readBuf[i + 1] + g_readBuf[i + 2];
+    if (g_tickCalls <= 5 || (g_tickCalls % 120) == 0) {
+        iosLog("tick %d fbBind=%d errBefore=0x%x errAfter=0x%x pxSum=%llu",
+               g_tickCalls, (int)fbBind, errBefore, errAfter, (unsigned long long)pxSum);
+    }
     // 上下翻转（GL 原点在左下，CGImage 原点在左上）
     {
         size_t rowBytes = (size_t)g_glW * 4;
