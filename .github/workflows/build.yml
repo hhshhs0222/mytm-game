@@ -43,6 +43,37 @@ jobs:
           path: MyTM-iOS-unsigned.ipa
           if-no-files-found: error
 
+  ios26:
+    name: iOS unsigned IPA (macos-26-intel 备用)
+    runs-on: macos-26-intel
+    if: ${{ inputs.only == '' || contains(inputs.only, 'ios') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build iOS app (unsigned)
+        run: |
+          set -e
+          cmake -S . -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build-ios --config Release -- \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+          APP=$(find build-ios -maxdepth 3 -name "mytm.app" -type d | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/MyTM.app
+          ls -la out/Payload/MyTM.app
+          if [ -d out/Payload/MyTM.app/Assets.car ]; then echo "icon car missing"; fi
+          cd out && zip -qry ../MyTM-iOS-unsigned.ipa Payload
+          cd .. && ls -la MyTM-iOS-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTM-iOS-ipa-26
+          path: MyTM-iOS-unsigned.ipa
+          if-no-files-found: error
+
   macos:
     name: macOS universal app (arm64 + x86_64)
     runs-on: macos-26-intel
