@@ -1,6 +1,7 @@
 // iOS GLFW 兼容层实现：把原版 main.cpp 的窗口/输入/交换缓冲映射到 UIKit + EAGL + 离屏 FBO 读回显示
 #include "platform/ios_glfw_shim.h"
 #include "render/gl_common.h"
+#undef glViewport
 
 #include <mach/mach_time.h>
 #include <unistd.h>
@@ -43,6 +44,8 @@ static double nowSec() {
 
 extern "C" void iosPresentCGImage(CGImageRef img);
 extern "C" void iosShellLog(const char* msg);
+static int g_fboW = 1280, g_fboH = 720;
+static int g_viewportPending[4] = {0, 0, 1280, 720};
 
 // ---------------- GLFW 实现 ----------------
 extern "C" {
@@ -108,8 +111,8 @@ void glfwGetCursorPos(GLFWwindow*, double* x, double* y) {
 
 void glfwSwapBuffers(GLFWwindow* win) {
     if (!win) return;
-    const int W = win->w, H = win->h;
-    glFinish();
+    // 直接按离屏 FBO 实际尺寸读回（无需 glFinish：glReadPixels 自身即同步）
+    const int W = g_fboW, H = g_fboH;
     static std::vector<uint8_t> pix, flip;
     pix.resize((size_t)W * H * 4);
     flip.resize((size_t)W * H * 4);
@@ -134,6 +137,17 @@ void glfwSwapBuffers(GLFWwindow* win) {
     }
     CGColorSpaceRelease(cs);
     CGDataProviderRelease(prov);
+
+    // 每 300 帧记录一次真实帧率到日志（诊断用）
+    static int frameCnt = 0;
+    static double fpsT0 = nowSec();
+    if (++frameCnt % 300 == 0) {
+        double t1 = nowSec();
+        char lb[96];
+        snprintf(lb, sizeof(lb), "fps=%.1f (%d frames, %dx%d)", 300.0 / (t1 - fpsT0), 300, W, H);
+        iosShellLog(lb);
+        fpsT0 = t1;
+    }
 
     // 限帧 ~60fps
     static double next = 0.0;
@@ -240,6 +254,18 @@ void iosInputPressKey(int key, int down) {
     if (key < 0 || key >= 512) return;
     std::lock_guard<std::mutex> lk(g_mu);
     g_keys[key] = down ? 1 : 0;
+}
+
+void mytmIosViewport(int x, int y, int w, int h) {
+    g_viewportPending[0] = x; g_viewportPending[1] = y;
+    g_viewportPending[2] = w; g_viewportPending[3] = h;
+    float sx = (float)g_fboW / 1280.0f, sy = (float)g_fboH / 720.0f;
+    glViewport((GLint)(x * sx), (GLint)(y * sy), (GLsizei)(w * sx), (GLsizei)(h * sy));
+}
+
+void iosShimSetFboSize(int w, int h) {
+    if (w > 0) g_fboW = w;
+    if (h > 0) g_fboH = h;
 }
 
 void iosInputTapKey(int key) {

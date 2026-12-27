@@ -11,7 +11,14 @@ void iosInputScroll(double dy);                      // 菜单列表滚动
 int  iosInputCursorDisabled(void);                   // 当前是否处于鼠标锁定（游戏内）模式
 void iosInputPressKey(int key, int down);            // 屏幕按钮模拟键盘按键
 void iosInputTapKey(int key);                        // 轻点一次（按下后自动抬起）
+
+// 原版 main.cpp / renderer.cpp 的 glViewport 统一映射到 iOS 离屏 FBO 的实际尺寸（低一档分辨率降低读回开销）
+void mytmIosViewport(int x, int y, int w, int h);
+void iosShimSetFboSize(int w, int h);
 }
+#if defined(MYTM_GLES) && defined(__APPLE__) && !defined(MYTM_IOS_NO_VP_MACRO)
+#define glViewport mytmIosViewport
+#endif
 
 // iOS 原生文件选择（UIDocumentPicker），供 ModManager::systemPickFile 调用
 std::string iosPickFile(const std::string& ext);

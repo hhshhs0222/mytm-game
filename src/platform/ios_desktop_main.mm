@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <map>
 
+#define MYTM_IOS_NO_VP_MACRO 1
 #include "render/gl_common.h"
 #include "platform/ios_glfw_shim.h"
 
@@ -143,17 +144,36 @@ static UIViewController* g_rootVC = nil;
 
 UIViewController* iosRootViewController(void) { return g_rootVC; }
 
+// 合并投递：游戏线程每帧只保留最新一帧，主线程忙时自动跳帧不积压
+static UIImage* g_pendingImage = nil;
+static bool g_pendingPosted = false;
+static std::mutex g_presMu;
 extern "C" void iosPresentCGImage(CGImageRef img) {
     if (!img) return;
     UIImage* ui = [UIImage imageWithCGImage:img];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIImageView* iv = g_imageView;
-        if (iv) iv.image = ui;
-    });
+    bool needPost = false;
+    {
+        std::lock_guard<std::mutex> lk(g_presMu);
+        g_pendingImage = ui;
+        if (!g_pendingPosted) { g_pendingPosted = true; needPost = true; }
+    }
+    if (needPost) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIImage* latest = nil;
+            {
+                std::lock_guard<std::mutex> lk(g_presMu);
+                latest = g_pendingImage;
+                g_pendingPosted = false;
+            }
+            UIImageView* iv = g_imageView;
+            if (iv && latest) iv.image = latest;
+        });
+    }
 }
 
 // ---------------- 游戏线程：EAGL 上下文 + 离屏 FBO + 原版 main ----------------
 static const int kWinW = 1280, kWinH = 720;
+static const int kFboW = 1024, kFboH = 576;   // 0.8x 渲染分辨率：大幅降低每帧读回/上传开销，画质几乎无差
 static std::string g_docsDir;
 
 static void copyDirIfMissing(NSString* from, NSString* to) {
@@ -195,7 +215,7 @@ static void* gameThread(void* arg) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kWinW, kWinH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kFboW, kFboH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -203,7 +223,7 @@ static void* gameThread(void* arg) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
         glGenRenderbuffers(1, &dep);
         glBindRenderbuffer(GL_RENDERBUFFER, dep);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, kWinW, kWinH);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, kFboW, kFboH);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, dep);
         GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
         iosShellLogf("fbo=%u status=0x%x gl=%s", fbo, (unsigned)st,
@@ -211,6 +231,7 @@ static void* gameThread(void* arg) {
         if (st != GL_FRAMEBUFFER_COMPLETE) { iosShellLog("FBO incomplete"); return nullptr; }
 
         // 绑定好后不再切回 0：渲染器所有绘制与读回都在该 FBO 上进行
+        iosShimSetFboSize(kFboW, kFboH);
         int ret = mytm_desktop_main(0, nullptr);
         iosShellLogf("desktop main exited ret=%d", ret);
         (void)ret;
