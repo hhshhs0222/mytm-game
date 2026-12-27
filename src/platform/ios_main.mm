@@ -691,6 +691,11 @@ static int g_glW = 0, g_glH = 0;
       options:(UISceneConnectionOptions*)connectionOptions {
     if (![scene isKindOfClass:[UIWindowScene class]]) return;
     UIWindowScene* ws = (UIWindowScene*)scene;
+    static bool s_sceneCreated = false;
+    if (s_sceneCreated) { iosLog("extra scene ignored"); return; }
+    s_sceneCreated = true;
+    iosLog("scene willConnect bounds=%.0fx%.0f", ws.coordinateSpace.bounds.size.width,
+           ws.coordinateSpace.bounds.size.height);
     self.window = [[UIWindow alloc] initWithWindowScene:ws];
     self.window.frame = ws.coordinateSpace.bounds;
     self.window.backgroundColor = [UIColor blackColor];
@@ -705,9 +710,9 @@ static int g_glW = 0, g_glH = 0;
 @implementation MyTMAppDelegate
 - (BOOL)application:(UIApplication*)application
     didFinishLaunchingWithOptions:(NSDictionary*)launchOptions {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.rootViewController = [MyTMViewController new];
-    [self.window makeKeyAndVisible];
+    // 只走 UIScene 生命周期：窗口和根控制器由 MyTMSceneDelegate 创建。
+    // 这里绝不能再自建 window/VC——之前两个控制器各持一个 GL 上下文共用全局 GL 状态，
+    // 导致两套画面互相覆盖、整屏黑屏。
     return YES;
 }
 - (UIInterfaceOrientationMask)application:(UIApplication*)application
