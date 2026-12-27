@@ -1,0 +1,34 @@
+apply plugin: 'com.android.application'
+android {
+    namespace 'com.moustache.mytm'
+    compileSdk 34
+    defaultConfig {
+        applicationId "com.moustache.mytm"
+        minSdk 24
+        targetSdk 34
+        versionCode 8
+        versionName "0.7.1"
+        externalNativeBuild { cmake { arguments "-DANDROID_STL=c++_static" } }
+    }
+    externalNativeBuild {
+        cmake { path "../../CMakeLists.txt"; version "3.22.1" }
+    }
+    signingConfigs {
+        release {
+            def ks = System.getenv("MYTM_KEYSTORE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("MYTM_KEYSTORE_PASS")
+                keyAlias System.getenv("MYTM_KEY_ALIAS")
+                keyPassword System.getenv("MYTM_KEY_PASS")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (System.getenv("MYTM_KEYSTORE")) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets { main { manifest.srcFile "src/main/AndroidManifest.xml" } }
+}

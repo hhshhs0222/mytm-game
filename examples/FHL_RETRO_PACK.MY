@@ -1,0 +1,14 @@
+# MyTM 官方 FHL 基础模组示例（仅 FS 资源材质包）
+# 可单独导入，也可与 FD 前置包配合；原版材质包默认装载且不在列表显示
+[META]
+name=复古色板
+desc=切换柔和复古音效风格，新增「金苹果」与「薄荷晶」两件物品。
+version=1.0
+type=FS
+requires=
+load_after=
+
+[FS]
+sound.profile=retro
+item.gold_apple=金苹果|244,198,76
+item.mint_crystal=薄荷晶|124,224,192

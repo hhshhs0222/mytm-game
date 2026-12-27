@@ -1,0 +1,13 @@
+# MyTM 官方 FHL 基础模组示例（仅 FD 行为包）
+# 只改玩家动作与跳跃，不携带任何材质
+[META]
+name=轻盈步伐
+desc=加大步幅、略提高跳跃力，走路更轻快。
+version=1.0
+type=FD
+requires=
+load_after=
+
+[FD]
+player.walk.amp=1.25
+player.jump=9.2

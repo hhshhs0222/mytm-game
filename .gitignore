@@ -1,0 +1,5 @@
+build*/
+*.zip
+*.ipa
+*.apk
+mytm-release.keystore

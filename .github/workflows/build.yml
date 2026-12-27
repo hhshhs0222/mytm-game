@@ -1,0 +1,184 @@
+name: build-all
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: iOS unsigned IPA (iPhone + iPad)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build iOS app (unsigned)
+        run: |
+          set -e
+          cmake -S . -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_SYSROOT=iphoneos \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build-ios --config Release -- \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""
+          APP=$(find build-ios -maxdepth 3 -name "mytm.app" -type d | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/MyTM.app
+          ls -la out/Payload/MyTM.app
+          if [ -d out/Payload/MyTM.app/Assets.car ]; then echo "icon car missing"; fi
+          cd out && zip -qry ../MyTM-iOS-unsigned.ipa Payload
+          cd .. && ls -la MyTM-iOS-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTM-iOS-ipa
+          path: MyTM-iOS-unsigned.ipa
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal app (arm64 + x86_64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build GLFW 3.3.9 (universal static)
+        run: |
+          set -e
+          curl -sSL -o glfw.tar.gz https://github.com/glfw/glfw/archive/refs/tags/3.3.9.tar.gz
+          tar xzf glfw.tar.gz
+          cmake -S glfw-3.3.9 -B glfw-build \
+            -DGLFW_BUILD_EXAMPLES=OFF -DGLFW_BUILD_TESTS=OFF -DGLFW_BUILD_DOCS=OFF \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_INSTALL_PREFIX="$PWD/glfw-prefix"
+          cmake --build glfw-build -j 3
+          cmake --install glfw-build
+          ls glfw-prefix/lib/cmake/glfw3
+      - name: Build MyTM.app
+        run: |
+          set -e
+          cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/glfw-prefix" \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build-mac -j 3
+          ls -la build-mac/mytm.app/Contents/MacOS
+          ls -la build-mac/mytm.app/Contents/Resources | head -20
+          lipo -info build-mac/mytm.app/Contents/MacOS/mytm
+          ditto -c -k --keepParent build-mac/mytm.app MyTM-macOS-universal.zip
+          ls -la MyTM-macOS-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTM-macOS
+          path: MyTM-macOS-universal.zip
+          if-no-files-found: error
+
+  android:
+    name: Android APK (GLES3)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Android SDK + NDK
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1" >/dev/null
+          echo "ANDROID_NDK_HOME=$SDK/ndk/26.1.10909125" >> $GITHUB_ENV
+      - name: Build APK
+        run: |
+          set -e
+          curl -sSL -o gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q gradle.zip
+          export PATH="$PWD/gradle-8.7/bin:$PATH"
+          keytool -genkeypair -v -keystore mytm-release.keystore -storepass mytmkeystore -keypass mytmkeystore -alias mytm -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MOUSTACHE Studio, O=MOUSTACHE, C=CN"
+          export MYTM_KEYSTORE="$PWD/mytm-release.keystore"
+          export MYTM_KEYSTORE_PASS=mytmkeystore
+          export MYTM_KEY_ALIAS=mytm
+          export MYTM_KEY_PASS=mytmkeystore
+          cd android
+          gradle assembleRelease --no-daemon --stacktrace
+          ls -la app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk ../MyTM-Android.apk
+          cd ..
+          ls -la MyTM-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTM-Android
+          path: MyTM-Android.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-glfw
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          set -e
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-win -j 2
+          mkdir -p pkg/MyTM
+          cp build-win/mytm.exe pkg/MyTM/MyTM.exe
+          cp -r assets pkg/MyTM/assets
+          cp -r examples pkg/MyTM/examples
+          echo "--- ldd ---"
+          ldd build-win/mytm.exe || true
+          for dll in $(ldd build-win/mytm.exe | grep -i "/mingw64/bin" | awk '{print $3}'); do
+            cp "$dll" pkg/MyTM/
+          done
+          ls -la pkg/MyTM
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path pkg/MyTM -DestinationPath MyTM-Windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTM-Windows
+          path: MyTM-Windows-x64.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux x64 package
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libglfw3-dev libgl1-mesa-dev libasound2-dev
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux -j 2
+          mkdir -p pkg/MyTM
+          cp build-linux/mytm pkg/MyTM/mytm
+          cp -r assets pkg/MyTM/assets
+          cp -r examples pkg/MyTM/examples
+          cp assets/icon/app_icon_256.png pkg/MyTM/mytm.png
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=MyTM' 'Comment=MOUSTACHE Studio voxel sandbox' 'Exec=sh -c '"'"'cd "$(dirname "$0")" && ./mytm'"'"'' 'Icon=mytm' 'Terminal=false' 'Categories=Game;' > pkg/MyTM/MyTM.desktop
+          tar czf MyTM-Linux-x64.tar.gz -C pkg MyTM
+          ls -la MyTM-Linux-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyTM-Linux
+          path: MyTM-Linux-x64.tar.gz
+          if-no-files-found: error

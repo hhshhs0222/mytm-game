@@ -1,0 +1,15 @@
+# MyTM 自定义加载器示例（.MH）
+# 导入方式：主菜单 → 自定义加载器 → I（系统文件选择）
+# 放置路径：mytm_data/loaders/MYTM_PLUS.MH
+# openness 决定开放度：low 仅官方白名单；medium 可改菜单；high 可改世界与扩展模组键
+[META]
+name=MYTM 自由工坊
+desc=高开放度自定义加载器：可修改主菜单标题、副标题与主题色，并允许模组扩展玩家与材质参数。
+version=1.0
+openness=high
+independent=0
+
+[CONFIG]
+menu.title=MYTM
+menu.subtitle=MOUSTACHE STUDIO · 自由工坊
+menu.theme=teal

@@ -1,0 +1,18 @@
+# MyTM 官方 FHL 基础模组示例（FD 行为包 + FS 资源包）
+# 导入方式：主菜单 → 模组管理 → I（系统文件选择）或 O（内置列表）
+# 文件后缀必须为 .MY，放到 mytm_data/mods/ 下即会被 FHL 识别
+[META]
+name=云朵羊群
+desc=让绵羊放慢步伐并换上晴空蓝羊毛，附带一件新物品「蓝绒」。
+version=1.0
+type=FD+FS
+requires=
+load_after=
+
+[FD]
+mob.sheep.speed=0.85
+mob.sheep.spawn=1.6
+
+[FS]
+texture.mob.sheep=176,214,248
+item.blue_wool=蓝绒|176,214,248
