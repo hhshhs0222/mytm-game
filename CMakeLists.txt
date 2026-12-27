@@ -66,7 +66,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         XCODE_ATTRIBUTE_ENABLE_BITCODE "NO")
     target_link_libraries(mytm PRIVATE "-framework UIKit" "-framework QuartzCore"
                                      "-framework OpenGLES" "-framework AudioToolbox"
-                                     "-framework AuthenticationServices" "-framework Foundation")
+                                     "-framework AuthenticationServices" "-framework Foundation"
+                                     "-framework CoreGraphics")
 else()
     # ---------- Windows / macOS / Linux（GLFW + OpenGL 3.3 core） ----------
     find_package(OpenGL REQUIRED)
